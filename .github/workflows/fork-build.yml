@@ -1,0 +1,48 @@
+name: Fork build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Patch infinite symbol animation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('wdrop/Onboarding/AccessibilityGuideController.swift')
+          s = p.read_text()
+          old = '.symbolEffect(.wiggle.up, options: .repeat(.periodic(delay: 1.5)))'
+          new = '.symbolEffect(.wiggle.up, options: .nonRepeating)'
+          assert s.count(old) == 1, 'expected exactly one occurrence'
+          p.write_text(s.replace(old, new))
+          print('patched ok')
+          PY
+
+      - name: Build ${{ matrix.config }}
+        run: |
+          xcodebuild -project wdrop.xcodeproj -scheme wdrop \
+            -configuration ${{ matrix.config }} \
+            -destination platform=macOS,arch=$(uname -m) \
+            -derivedDataPath .build/xcode \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package
+        run: |
+          APP=$(find .build/xcode/Build/Products/${{ matrix.config }} -maxdepth 1 -name '*.app' | head -1)
+          echo app=$APP
+          ditto -c -k --sequesterRsrc --keepParent $APP wdrop-${{ matrix.config }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wdrop-${{ matrix.config }}
+          path: wdrop-${{ matrix.config }}.zip
+          retention-days: 7
